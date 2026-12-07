@@ -143,9 +143,85 @@
   let rot = 0, speed = 0.45, dragging = false, lastX = 0, paused = false;
   cv.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener('pointermove', e => { if (dragging) { rot += (e.clientX - lastX) * 0.008; lastX = e.clientX; } });
-  const up = () => dragging = false;
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-  cv.addEventListener('dblclick', () => paused = !paused);
+  // 雙擊（滑鼠或手機連點兩下）→ 禮物掉落
+  let downX = 0, downY = 0, lastTap = 0, lastTx = 0, lastTy = 0;
+  cv.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; });
+  cv.addEventListener('pointerup', e => {
+    dragging = false;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 12) return;   // 有拖曳就不算點擊
+    const n = performance.now();
+    if (n - lastTap < 350 && Math.hypot(e.clientX - lastTx, e.clientY - lastTy) < 40) { dropGifts(); lastTap = 0; }
+    else { lastTap = n; lastTx = e.clientX; lastTy = e.clientY; }
+  });
+  cv.addEventListener('pointercancel', () => dragging = false);
+
+  // 晃動手機 → 禮物掉落（iPhone 需第一次點畫面並按「允許」）
+  let shakeOn = false, shakeAsked = false, lastShake = 0;
+  function onMotion(e) {
+    let m;
+    const lin = e.acceleration;
+    if (lin && lin.x != null) m = Math.hypot(lin.x, lin.y, lin.z);          // 已扣除重力
+    else {
+      const g = e.accelerationIncludingGravity;
+      if (!g || g.x == null) return;
+      m = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.81);
+    }
+    const n = performance.now();
+    if (m > 15 && n - lastShake > 1500) { lastShake = n; dropGifts(); }      // 門檻 15、冷卻 1.5 秒
+  }
+  function enableShake() {
+    if (shakeOn || shakeAsked) return;
+    shakeAsked = true;
+    if (typeof DeviceMotionEvent === 'undefined') return;
+    if (typeof DeviceMotionEvent.requestPermission === 'function') {          // iOS 13+
+      DeviceMotionEvent.requestPermission().then(r => {
+        if (r === 'granted') { window.addEventListener('devicemotion', onMotion); shakeOn = true; }
+      }).catch(() => {});
+    } else {                                                                  // Android 等
+      window.addEventListener('devicemotion', onMotion); shakeOn = true;
+    }
+  }
+  cv.addEventListener('click', enableShake);
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission !== 'function') enableShake();
+
+  /* ---------- 禮物 ---------- */
+  const GIFTS = [];
+  const GC = [['#e04a5a', '#ffe3b0'], ['#4aa96c', '#ffe8a8'], ['#6aaedb', '#ffffff'], ['#c874b8', '#ffe8a8'], ['#dcae45', '#e04a5a']];
+  function dropGifts() {
+    for (let i = 0; i < 14; i++) {
+      GIFTS.push({
+        x: rnd(0.05, 0.95) * W, y: -rnd(20, H * 0.5),
+        vy: rnd(120, 230), vx: rnd(-20, 20),
+        s: rnd(26, 44), a: rnd(0, TAU), va: rnd(-2, 2), ph: rnd(0, TAU),
+        c: GC[(Math.random() * GC.length) | 0]
+      });
+    }
+  }
+  function drawGift(s, c) {
+    const h = s / 2;
+    ctx.shadowColor = c[0]; ctx.shadowBlur = 12;
+    ctx.fillStyle = c[0];
+    ctx.fillRect(-h, -h * 0.55, s, h * 1.55);              // 盒身
+    ctx.fillRect(-h * 1.1, -h, s * 1.1, h * 0.45);          // 盒蓋
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = c[1];
+    ctx.fillRect(-h * 0.14, -h, h * 0.28, h * 2);           // 直絲帶
+    ctx.fillStyle = 'rgba(0,0,0,.12)';
+    ctx.fillRect(-h * 1.1, -h * 0.58, s * 1.1, h * 0.06);   // 蓋子陰影
+    ctx.strokeStyle = c[1]; ctx.lineWidth = Math.max(1.5, s * 0.07);
+    ctx.beginPath(); ctx.ellipse(-h * 0.32, -h * 1.2, h * 0.32, h * 0.2, -0.5, 0, TAU); ctx.stroke();   // 蝴蝶結
+    ctx.beginPath(); ctx.ellipse(h * 0.32, -h * 1.2, h * 0.32, h * 0.2, 0.5, 0, TAU); ctx.stroke();
+  }
+  function drawGifts(dt, t) {
+    for (let i = GIFTS.length - 1; i >= 0; i--) {
+      const g = GIFTS[i];
+      g.y += g.vy * dt; g.x += (g.vx + Math.sin(t * 2 + g.ph) * 25) * dt; g.a += g.va * dt;
+      if (g.y > H + 70) { GIFTS.splice(i, 1); continue; }
+      ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.a);
+      drawGift(g.s, g.c);
+      ctx.restore();
+    }
+  }
 
   /* ---------- 繪製各部分 ---------- */
   function drawBackground(t) {
@@ -358,6 +434,7 @@
 
     for (const o of ORN) if (o.z <= 0.01) drawOrn(o);  // 正面
     drawStar(t);
+    drawGifts(dt, t);
     drawSnow(t, dt);
     requestAnimationFrame(frame);
   }
